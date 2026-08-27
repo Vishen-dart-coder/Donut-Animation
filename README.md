@@ -31,20 +31,3 @@ This project is a modern, browser-native tribute to the classic spinning ASCII d
 | 🎨 **Halftone Screen** | 45° rotated dot lattice with bilinear luminance sampling |
 | 🧠 **Adaptive Quality** | Grid density steps up or down based on measured frame time |
 | 👆 **Interactive Spin** | Pointer drag adds momentum; reduced-motion fallback included |
-
----
-
-## 🚀 Getting Started
-
-```bash
-# Clone the repo
-git clone <this-repository-url>
-cd <repository-name>
-
-# Install dependencies
-npm i
-
-# Run the dev server
-npm run dev
-
-# Open http://localhost:8080
