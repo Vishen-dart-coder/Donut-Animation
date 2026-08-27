@@ -1,0 +1,430 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Halftone Donut</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      background: #0b0b0b;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+    }
+    canvas {
+      display: block;
+      border-radius: 4px;
+      max-width: 90vmin;
+      max-height: 90vmin;
+      cursor: grab;
+    }
+    canvas:active { cursor: grabbing; }
+  </style>
+</head>
+<body>
+  <canvas id="donut" width="560" height="560"></canvas>
+
+  <script>
+    (function () {
+      "use strict";
+
+      function makeDonut(cols, rows) {
+        const lum = new Float32Array(cols * rows);
+        const R1 = 1, R2 = 2, K2 = 5;
+        const K1 = (cols * K2 * 3) / (8 * (R1 + R2));
+        const BOUND = R1 + R2 + 0.02;
+        const CC = K2 * K2 - BOUND * BOUND;
+        const EPS = 5e-4;
+        const MAX_STEPS = 48;
+        const LY = 0.7071, LZ = -0.7071;
+
+        function render(t, spin, tilt) {
+          const A = tilt !== undefined ? tilt : 1.0 + Math.sin(t * 0.4) * 0.25;
+          const B = t * 0.7 + (spin || 0);
+          const cA = Math.cos(A), sA = Math.sin(A);
+          const cB = Math.cos(B), sB = Math.sin(B);
+
+          const M00 = cB, M01 = sB;
+          const M10 = sA * sB, M11 = -sA * cB, M12 = cA;
+          const M20 = -cA * sB, M21 = cA * cB, M22 = sA;
+
+          const oy = -cA * K2, oz = -sA * K2;
+
+          let idx = 0;
+          for (let yc = 0; yc < rows; yc++) {
+            const pyw = -(yc + 0.5 - rows / 2) / K1;
+            for (let xc = 0; xc < cols; xc++, idx++) {
+              const pxw = (xc + 0.5 - cols / 2) / K1;
+              const inv = 1 / Math.sqrt(pxw * pxw + pyw * pyw + 1);
+              const dwx = pxw * inv, dwy = pyw * inv, dwz = inv;
+
+              const dx = M00 * dwx + M01 * dwy;
+              const dy = M10 * dwx + M11 * dwy + M12 * dwz;
+              const dz = M20 * dwx + M21 * dwy + M22 * dwz;
+
+              const b = oy * dy + oz * dz;
+              const disc = b * b - CC;
+              if (disc <= 0) { lum[idx] = 0; continue; }
+              const sq = Math.sqrt(disc);
+              const sExit = -b + sq;
+              if (sExit <= 0) { lum[idx] = 0; continue; }
+              let s = -b - sq;
+              if (s < 0) s = 0;
+
+              let minD = 1e9, sMin = s, hit = false;
+              let sPrev = s, sAfter = -1, lastS = s;
+              for (let i = 0; i < MAX_STEPS; i++) {
+                const px = dx * s, py = oy + dy * s, pz = oz + dz * s;
+                const q = Math.sqrt(px * px + py * py) - R2;
+                const d = Math.sqrt(q * q + pz * pz) - R1;
+                if (d < minD) {
+                  minD = d; sPrev = lastS; sMin = s; sAfter = -1;
+                } else if (sAfter < 0) {
+                  sAfter = s;
+                }
+                if (d < EPS) { hit = true; break; }
+                lastS = s;
+                s += d;
+                if (s > sExit) break;
+              }
+
+              if (!hit && minD < 0.5) {
+                let lo = sPrev, hi = sAfter > 0 ? sAfter : sMin + (sMin - sPrev);
+                for (let i = 0; i < 12; i++) {
+                  const m1 = lo + (hi - lo) / 3, m2 = hi - (hi - lo) / 3;
+                  let px = dx * m1, py = oy + dy * m1, pz = oz + dz * m1;
+                  let q = Math.sqrt(px * px + py * py) - R2;
+                  const d1 = Math.sqrt(q * q + pz * pz) - R1;
+                  px = dx * m2; py = oy + dy * m2; pz = oz + dz * m2;
+                  q = Math.sqrt(px * px + py * py) - R2;
+                  const d2 = Math.sqrt(q * q + pz * pz) - R1;
+                  if (d1 < d2) { hi = m2; if (d1 < minD) { minD = d1; sMin = m1; } }
+                  else { lo = m1; if (d2 < minD) { minD = d2; sMin = m2; } }
+                }
+              }
+
+              const sp = hit ? s : sMin;
+              const aa = (1.5 * sp) / K1;
+              if (!hit && minD >= aa) { lum[idx] = 0; continue; }
+
+              const px = dx * sp, py = oy + dy * sp, pz = oz + dz * sp;
+              const len = Math.sqrt(px * px + py * py);
+              const k = R2 / len;
+              let nx = px * (1 - k), ny = py * (1 - k), nz = pz;
+              const nlen = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+              nx /= nlen; ny /= nlen; nz /= nlen;
+
+              const nwy = M01 * nx + M11 * ny + M21 * nz;
+              const nwz = M12 * ny + M22 * nz;
+              let v = nwy * LY + nwz * LZ;
+              if (v <= 0) { lum[idx] = 0; continue; }
+              if (!hit) v *= 1 - minD / aa;
+              lum[idx] = v;
+            }
+          }
+          return lum;
+        }
+
+        return { lum, cols, rows, render };
+      }
+
+      function startDonut(canvas, cssSize) {
+        const cells = 76;
+        const connection = navigator.connection;
+        const constrained =
+          Boolean(connection && connection.saveData) ||
+          (navigator.hardwareConcurrency && navigator.hardwareConcurrency <= 4) ||
+          (navigator.deviceMemory || 8) <= 4;
+
+        const qualitySteps = constrained ? [56, 76, 96] : [56, 76, 96, 120, 152];
+        let qualityIndex = Math.max(0, qualitySteps.length - 2);
+        let grid, donut;
+
+        function setQuality(index) {
+          qualityIndex = Math.max(0, Math.min(index, qualitySteps.length - 1));
+          grid = qualitySteps[qualityIndex];
+          donut = makeDonut(grid, grid);
+        }
+        setQuality(qualityIndex);
+
+        const ctx = canvas.getContext("2d");
+        const cssW = cssSize, cssH = cssSize;
+        const dpr = Math.min(window.devicePixelRatio || 1, 2);
+        canvas.width = cssW * dpr;
+        canvas.height = cssH * dpr;
+        canvas.style.width = cssW + "px";
+        canvas.style.maxWidth = "100%";
+        canvas.style.height = "auto";
+        ctx.scale(dpr, dpr);
+
+        const s = cssW / cells;
+        const ink = "#e8e8e8";
+        const screenAngle = Math.PI / 4;
+        const cosA = Math.cos(screenAngle), sinA = Math.sin(screenAngle);
+        const half = cssW / 2;
+        const ext = Math.ceil(cells * 0.7071) + 1;
+
+        function sample(gx, gy) {
+          if (gx < 0 || gy < 0 || gx > grid - 2 || gy > grid - 2) return 0;
+          const x0 = Math.floor(gx), y0 = Math.floor(gy);
+          const fx = gx - x0, fy = gy - y0;
+          const l = donut.lum;
+          const a = l[x0 + y0 * grid], b = l[x0 + 1 + y0 * grid];
+          const c = l[x0 + (y0 + 1) * grid], d = l[x0 + 1 + (y0 + 1) * grid];
+          return (
+            a * (1 - fx) * (1 - fy) +
+            b * fx * (1 - fy) +
+            c * (1 - fx) * fy +
+            d * fx * fy
+          );
+        }
+
+        let dragVel = 0, dragging = false, lastX = 0;
+        canvas.style.cursor = "grab";
+        canvas.style.touchAction = "pan-y";
+
+        const onDown = (e) => {
+          dragging = true;
+          lastX = e.clientX;
+          canvas.setPointerCapture(e.pointerId);
+          canvas.style.cursor = "grabbing";
+        };
+        const onMove = (e) => {
+          if (!dragging) return;
+          dragVel += (e.clientX - lastX) * 0.008;
+          lastX = e.clientX;
+        };
+        const endDrag = () => {
+          dragging = false;
+          canvas.style.cursor = "grab";
+        };
+        canvas.addEventListener("pointerdown", onDown);
+        canvas.addEventListener("pointermove", onMove);
+        canvas.addEventListener("pointerup", endDrag);
+        canvas.addEventListener("pointercancel", endDrag);
+
+        let spinOffset = 0;
+
+        function draw(t) {
+          spinOffset += dragVel;
+          dragVel *= 0.92;
+
+          donut.render(t, spinOffset);
+
+          ctx.clearRect(0, 0, cssW, cssH);
+          ctx.fillStyle = ink;
+          ctx.beginPath();
+          for (let j = -ext; j <= ext; j++) {
+            for (let i = -ext; i <= ext; i++) {
+              const px = half + (i * cosA - j * sinA) * s;
+              const py = half + (i * sinA + j * cosA) * s;
+              if (px < -s || px > cssW + s || py < -s || py > cssH + s) continue;
+              const v = sample((px / cssW) * grid, (py / cssH) * grid);
+              if (v <= 0.04) continue;
+              const rad = Math.pow(v, 0.85) * s * 0.62;
+              ctx.moveTo(px + rad, py);
+              ctx.arc(px, py, rad, 0, 6.283);
+            }
+          }
+          ctx.fill();
+        }
+
+        const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        if (reduced) {
+          draw(0.8);
+          return function () {};
+        }
+
+        let start, raf = 0, visible = true, renderMs = 0, slowFrames = 0, fastFrames = 0, disposed = false;
+
+        function schedule() {
+          if (!raf && visible && !document.hidden && !disposed)
+            raf = requestAnimationFrame(frame);
+        }
+
+        function frame(ts) {
+          raf = 0;
+          if (disposed) return;
+          if (start === undefined) start = ts;
+          const before = performance.now();
+          draw((ts - start) / 1000);
+          const cost = performance.now() - before;
+          renderMs = renderMs ? renderMs * 0.9 + cost * 0.1 : cost;
+
+          if (renderMs > 9 && qualityIndex > 0) {
+            slowFrames++;
+            fastFrames = 0;
+            if (slowFrames >= 6) {
+              setQuality(qualityIndex - 1);
+              slowFrames = 0;
+              renderMs = 0;
+            }
+          } else if (renderMs < 4.5 && qualityIndex < qualitySteps.length - 1) {
+            fastFrames++;
+            slowFrames = 0;
+            if (fastFrames >= 180) {
+              setQuality(qualityIndex + 1);
+              fastFrames = 0;
+              renderMs = 0;
+            }
+          } else {
+            slowFrames = Math.max(0, slowFrames - 1);
+            fastFrames = 0;
+          }
+          schedule();
+        }
+
+        let observer;
+        if ("IntersectionObserver" in window) {
+          observer = new IntersectionObserver(
+            (entries) => {
+              visible = entries[0].isIntersecting;
+              schedule();
+            },
+            { rootMargin: "120px" }
+          );
+          observer.observe(canvas);
+        }
+        document.addEventListener("visibilitychange", schedule);
+        schedule();
+
+        return function () {
+          disposed = true;
+          if (raf) cancelAnimationFrame(raf);
+          if (observer) observer.disconnect();
+          document.removeEventListener("visibilitychange", schedule);
+          canvas.removeEventListener("pointerdown", onDown);
+          canvas.removeEventListener("pointermove", onMove);
+          canvas.removeEventListener("pointerup", endDrag);
+          canvas.removeEventListener("pointercancel", endDrag);
+        };
+      }
+
+      function startFaviconAnimation() {
+        if (
+          !window.matchMedia ||
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches
+        )
+          return function () {};
+
+        const SIZE = 32;
+        const CELLS = 50;
+        const ZOOM = 1.12;
+        const GAMMA = 0.85;
+        const FLOOR = 0.045;
+        const GRID = 220;
+        const FPS = 10;
+        const TILT = 1.15;
+        const START_SPIN = 2.16;
+        const SPIN = 2.5;
+
+        const canvas = document.createElement("canvas");
+        canvas.width = SIZE;
+        canvas.height = SIZE;
+        const ctx = canvas.getContext("2d");
+        if (!ctx) return function () {};
+
+        const donut = makeDonut(GRID, GRID);
+        const s = SIZE / CELLS;
+        const ang = Math.PI / 4;
+        const cosA = Math.cos(ang), sinA = Math.sin(ang);
+        const half = SIZE / 2;
+        const ext = Math.ceil(CELLS * 0.7071) + 1;
+
+        function sample(gx, gy) {
+          if (gx < 0 || gy < 0 || gx > GRID - 2 || gy > GRID - 2) return 0;
+          const x0 = Math.floor(gx), y0 = Math.floor(gy);
+          const fx = gx - x0, fy = gy - y0;
+          const l = donut.lum;
+          const a = l[x0 + y0 * GRID], b = l[x0 + 1 + y0 * GRID];
+          const c = l[x0 + (y0 + 1) * GRID], d = l[x0 + 1 + (y0 + 1) * GRID];
+          return (
+            a * (1 - fx) * (1 - fy) + b * fx * (1 - fy) +
+            c * (1 - fx) * fy + d * fx * fy
+          );
+        }
+
+        const INK = "#7e7e7e";
+
+        function drawFrame(t) {
+          donut.render(t, 0, TILT);
+          ctx.clearRect(0, 0, SIZE, SIZE);
+          ctx.fillStyle = INK;
+          ctx.beginPath();
+          for (let j = -ext; j <= ext; j++) {
+            for (let i = -ext; i <= ext; i++) {
+              const px = half + (i * cosA - j * sinA) * s;
+              const py = half + (i * sinA + j * cosA) * s;
+              if (px < -s || px > SIZE + s || py < -s || py > SIZE + s) continue;
+              const gx = ((px - half) / ZOOM / SIZE + 0.5) * GRID;
+              const gy = ((py - half) / ZOOM / SIZE + 0.5) * GRID;
+              const v = sample(gx, gy);
+              if (v <= FLOOR) continue;
+              const rad = Math.pow(v, GAMMA) * s * 0.62;
+              if (rad < 0.05) continue;
+              ctx.moveTo(px + rad, py);
+              ctx.arc(px, py, rad, 0, 6.283);
+            }
+          }
+          ctx.fill();
+        }
+
+        const link = document.createElement("link");
+        link.rel = "icon";
+        link.type = "image/png";
+        document.head.appendChild(link);
+
+        let raf = 0, timer = 0, t = START_SPIN - SPIN / FPS, stopped = false;
+
+        function stop() {
+          stopped = true;
+          if (raf) cancelAnimationFrame(raf), (raf = 0);
+          if (timer) clearTimeout(timer), (timer = 0);
+          if (link.parentNode) link.parentNode.removeChild(link);
+        }
+
+        function tick() {
+          timer = 0;
+          if (stopped) return;
+          if (document.hidden) {
+            timer = setTimeout(tick, 500);
+            return;
+          }
+          raf = requestAnimationFrame(() => {
+            raf = 0;
+            if (stopped) return;
+            t += SPIN / FPS;
+            drawFrame(t);
+            try {
+              link.href = canvas.toDataURL("image/png");
+            } catch {
+              stop();
+              return;
+            }
+            timer = setTimeout(tick, 1000 / FPS);
+          });
+        }
+
+        const onVis = () => {
+          if (!stopped && !document.hidden && !timer && !raf) tick();
+        };
+        document.addEventListener("visibilitychange", onVis);
+        tick();
+
+        return function () {
+          stop();
+          document.removeEventListener("visibilitychange", onVis);
+        };
+      }
+
+      const canvas = document.getElementById("donut");
+      startDonut(canvas, 560);
+      startFaviconAnimation();
+    })();
+  </script>
+</body>
+</html>
